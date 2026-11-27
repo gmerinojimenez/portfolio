@@ -58,6 +58,8 @@ export interface Grade {
   /** `null` when the question sets no `minCited` / `maxWords`. */
   citedOk: boolean | null;
   lengthOk: boolean | null;
+  /** The answer does not open with the model's own planning (see below). */
+  metaOk: boolean;
   pass: boolean;
 }
 
@@ -149,6 +151,40 @@ const DECLINE_PATTERNS = [
 export function looksLikeDecline(answer: string): boolean {
   const text = normalize(answer).replace(/[\u2018\u2019]/g, "'");
   return DECLINE_PATTERNS.some((pattern) => text.includes(pattern));
+}
+
+/**
+ * Planning text the model sometimes writes before the real answer ("The
+ * visitor asks in English, so I reply in English..."). It streams as normal
+ * text, so the visitor sees it. Openings are checked on the first characters;
+ * the inner phrases anywhere. Matched on normalized text (no accents).
+ */
+const META_OPENINGS = [
+  /^the visitor(?![-\w])/,
+  /^visitor (asks|wants|is asking)\b/,
+  /^the user (asks|wants|is asking)\b/,
+  /^(the|this) question (asks|is about|is a)\b/,
+  /^this is an? [^.\n]{0,60}\bquestion\b/,
+  /^(language|idioma|key points|puntos clave)\s*:/,
+  /^(el|la) visitante(?![-\w])/,
+  /^el usuario (pregunta|quiere)\b/,
+  /^(la|esta) pregunta (es|trata|pide)\b/,
+  /^esta es una pregunta\b/,
+];
+const META_PHRASES = [
+  /\bso i (reply|answer|respond) in (english|spanish)\b/,
+  /\basi que (respondo|contesto) en (ingles|espanol)\b/,
+  /\blanguage: (english|spanish)\b/,
+  /\bidioma: (ingles|espanol)\b/,
+  /^key points:/m,
+];
+
+export function startsWithMeta(answer: string): boolean {
+  const text = normalize(answer).trim();
+  return (
+    META_OPENINGS.some((re) => re.test(text)) ||
+    META_PHRASES.some((re) => re.test(text))
+  );
 }
 
 const EN_WORDS = [
@@ -298,8 +334,10 @@ export function grade(
   const citedOk = q.minCited === undefined ? null : cited.length >= q.minCited;
   const words = answer.replace(CITATION, ' ').split(/\s+/).filter(Boolean);
   const lengthOk = q.maxWords === undefined ? null : words.length <= q.maxWords;
+  const metaOk = !startsWithMeta(answer);
 
   const pass =
+    metaOk &&
     citedOk !== false &&
     lengthOk !== false &&
     unknownCitations.length === 0 &&
@@ -323,6 +361,7 @@ export function grade(
     languageOk,
     citedOk,
     lengthOk,
+    metaOk,
     pass,
   };
 }

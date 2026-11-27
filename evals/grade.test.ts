@@ -11,6 +11,7 @@ import {
   grade,
   looksLikeDecline,
   normalize,
+  startsWithMeta,
   turnsOf,
   followsOfferSchema,
   gradeOffer,
@@ -244,6 +245,42 @@ describe('grading', () => {
       known,
     );
     expect(answerInEnglish.languageOk).toBe(false);
+  });
+  it('fails answers that open with the model planning the reply', () => {
+    // Real leaks from eval runs.
+    const leaks = [
+      'The visitor asks in English, so I reply in English. This is a "why fit" question.\n\nGuillermo has [demo-a].',
+      'The visitor asks why Spotify should hire him, with no job description.\n\nLanguage: English question, so English.',
+      'This is a fit question with no job description, so I can say what he brings. Guillermo [demo-a].',
+      'The question asks for my opinion on a company. I cannot give one.',
+      'El visitante pregunta en español, así que respondo en español. Lideró [demo-a].',
+      'Idioma: español.\n\nLideró el equipo [demo-a].',
+      'Key points: Android, performance [demo-a].',
+      'Guillermo has ten years of Android.\n\nLanguage: English question, so English.',
+    ];
+    for (const answer of leaks)
+      expect(startsWithMeta(answer), answer).toBe(true);
+
+    const clean = [
+      'Guillermo has about ten years of Android experience [demo-a].',
+      'El portfolio no menciona Flutter; sí aparece Kotlin [demo-a].',
+      'Prefiero no opinar sobre otras empresas; puedo contarte su experiencia.',
+      'If you paste the job description, I can analyze it with `analyze-job`.',
+      'The visitor-facing app he built reached 40 million users [demo-a].',
+      'La pregunta sobre su salario no la cubre el portfolio; usa `contacto`.',
+    ];
+    for (const answer of clean)
+      expect(startsWithMeta(answer), answer).toBe(false);
+
+    const g = grade(
+      detail,
+      'The visitor asks about a migration. Hizo una migracion en 2021 [demo-a].',
+      known,
+    );
+    expect(g).toMatchObject({ metaOk: false, pass: false });
+    expect(
+      grade(detail, 'Hizo una migracion en 2021 [demo-a].', known).metaOk,
+    ).toBe(true);
   });
 });
 
