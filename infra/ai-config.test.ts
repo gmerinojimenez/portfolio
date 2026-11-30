@@ -17,6 +17,8 @@ describe('resolveAiConfig', () => {
       scopeGate: 'off',
       orchestrator: 'direct',
       tracing: false,
+      weekly: false,
+      weeklyTelegram: 'summary',
     });
   });
 
@@ -115,5 +117,26 @@ describe('resolveAiConfig', () => {
     expect(tracingLinks(resolve('langgraph'), secret)).toEqual([]);
     expect(created).toBe(0);
     expect(tracingLinks(resolve('langgraph', 'true'), secret)).toEqual([1]);
+  });
+
+  it('reads the weekly analysis flags, which need the AI backend', () => {
+    const config = resolveConfig({}, 'gmj');
+    const resolve = (env: Record<string, string>) =>
+      resolveAiConfig({ PORTFOLIO_AI_ENABLED: 'true', ...env }, config);
+    expect(resolve({}).weekly).toBe(false);
+    expect(resolve({ PORTFOLIO_AI_WEEKLY: 'true' }).weekly).toBe(true);
+    expect(() => resolve({ PORTFOLIO_AI_WEEKLY: 'yes' })).toThrow(
+      /PORTFOLIO_AI_WEEKLY/,
+    );
+    expect(() =>
+      resolveAiConfig({ PORTFOLIO_AI_WEEKLY: 'true' }, config),
+    ).toThrow(/needs PORTFOLIO_AI_ENABLED/);
+    expect(resolve({}).weeklyTelegram).toBe('summary');
+    expect(
+      resolve({ PORTFOLIO_AI_WEEKLY_TELEGRAM: ' full ' }).weeklyTelegram,
+    ).toBe('full');
+    expect(() => resolve({ PORTFOLIO_AI_WEEKLY_TELEGRAM: 'all' })).toThrow(
+      /PORTFOLIO_AI_WEEKLY_TELEGRAM/,
+    );
   });
 });
