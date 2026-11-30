@@ -11,6 +11,7 @@ Static site on S3 + CloudFront, deployed with [SST](https://sst.dev).
 | `budget.ts`        | Monthly AWS Budget with email alerts at 50 % and 80 %     |
 | `ai.ts`            | AI backend: streaming Lambda, DynamoDB table, secrets     |
 | `ai-config.ts`     | Reads the `PORTFOLIO_AI_*` variables below                |
+| `ai-weekly.ts`     | Weekly question analysis (S12): two crons, Telegram       |
 
 ## Configuration (all optional)
 
@@ -30,6 +31,8 @@ Exported in the shell before running `sst deploy`.
 | `PORTFOLIO_AI_SCOPE_GATE`      | Scope gate (S17): `off` (default), `shadow` or `enforce`.          |
 | `PORTFOLIO_AI_ORCHESTRATOR`    | Chat orchestration (S18): `direct` (default) or `langgraph`.       |
 | `PORTFOLIO_AI_TRACING`         | `true` traces the graph in LangSmith (EU). Needs `langgraph`.      |
+| `PORTFOLIO_AI_WEEKLY`          | `true` schedules the weekly question analysis (S12).               |
+| `PORTFOLIO_AI_WEEKLY_TELEGRAM` | `summary` (default) or `full` (also attaches the full report).     |
 
 ## Deploying
 
@@ -90,3 +93,28 @@ pnpm exec sst secret set LangSmithApiKey <key> --stage production
 
 Each deploy rebuilds `.ai-context/context.json` from `src/content` and ships it
 with the Lambda. The endpoint URL is the `aiUrl` output.
+
+## Weekly question analysis
+
+With `PORTFOLIO_AI_WEEKLY=true`, every Monday at 06:00 UTC `AiWeeklySubmit`
+sends last week's questions to the Message Batches API, one request per
+question. `AiWeeklyCollect` runs hourly on Mondays and Tuesdays, stores the
+report in the AI table (`pk = weekly`) and sends it to Telegram. Create a bot
+with @BotFather, start a chat with it, and set:
+
+```sh
+pnpm exec sst secret set TelegramBotToken <token> --stage production
+pnpm exec sst secret set TelegramChatId <chat id> --stage production
+```
+
+`full` attaches the report with the visitors' literal questions; it is meant
+for internal testing. `pnpm ai:report [--week 2026-W48]` prints the same
+report locally.
+
+To run it by hand (for example for the current week while testing), invoke
+the functions; their names are in the SST console or `aws lambda list-functions`:
+
+```sh
+aws lambda invoke --function-name <AiWeeklySubmit function> --payload '{"week":"2026-W49"}' --cli-binary-format raw-in-base64-out out.json
+aws lambda invoke --function-name <AiWeeklyCollect function> out.json
+```
