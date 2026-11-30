@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 import { collectPending, MAX_BATCH_AGE_MS } from './collect';
-import { submitWeek } from './submit';
+import { submitWeek, weekFromEvent } from './submit';
 import { TelegramNotifier } from './telegram';
 import {
   FakeBatchClient,
@@ -85,6 +89,26 @@ describe('submitWeek', () => {
     expect(batch.cancelled).toEqual(['batch-2']);
   });
 
+  it('cancels its batch and fails if the record cannot be written', async () => {
+    const store = new MemoryWeeklyStore(lastWeekLog().all);
+    const batch = new FakeBatchClient();
+    store.create = async () => {
+      throw new Error('ProvisionedThroughputExceededException');
+    };
+    await expect(submitWeek({ store, batch, now: MONDAY })).rejects.toThrow(
+      'ProvisionedThroughputExceededException',
+    );
+    expect(batch.cancelled).toEqual(['batch-1']);
+  });
+
+  it('reads the week only from a manual event', () => {
+    expect(weekFromEvent({ week: '2026-W48' })).toBe('2026-W48');
+    expect(weekFromEvent({ week: null })).toBeUndefined();
+    expect(weekFromEvent({ week: '' })).toBeUndefined();
+    expect(weekFromEvent({ 'detail-type': 'Scheduled Event' })).toBeUndefined();
+    expect(weekFromEvent(undefined)).toBeUndefined();
+  });
+
   it('reports an empty week without creating a batch', async () => {
     const store = new MemoryWeeklyStore([entry({ outcome: 'off_topic' })]);
     const batch = new FakeBatchClient();
@@ -134,7 +158,7 @@ describe('collectPending', () => {
     expect(await collectPending({ store, batch, notifier, now })).toEqual([
       { week: '2026-W48', action: 'waiting' },
     ]);
-    expect(notifier.sent).toHaveLength(0);
+    expect(notifier.summaries).toHaveLength(0);
     expect(batch.cancelled).toHaveLength(0);
   });
 
@@ -169,39 +193,91 @@ describe('collectPending', () => {
     expect(record?.notifiedAt).toBe(now.toISOString());
     expect(record?.report?.totals.classified).toBe(2);
     expect(record?.report?.batchCostMicroUsd).toBeGreaterThan(0);
-    const [sent] = notifier.sent;
+    const [sent] = notifier.attachments;
     expect(sent?.attachment.fileName).toBe('report-2026-W48.md');
     expect(sent?.attachment.markdown).toContain(refused.question);
-    expect(sent?.summaryHtml).not.toContain(refused.question);
+    expect(sent?.replyTo).toBe(7);
+    expect(notifier.summaries[0]).not.toContain(refused.question);
+    // The stored record holds no literal visitor text.
+    const stored = JSON.stringify(record);
+    for (const e of [refused, ...lastWeekLog().all]) {
+      expect(stored).not.toContain(e.question);
+    }
+    expect(stored).not.toContain(refused.answer);
     // Nothing left to do on the next run.
     expect(await collectPending({ store, batch, notifier, now })).toEqual([]);
   });
 
-  it('counts errored or invalid results as unclassified', async () => {
+  it('counts errored or invalid results as unclassified, and flags errors', async () => {
     const { store, batch, notifier } = await submitted();
     batch.items = [
       { customId: 'q0', type: 'succeeded', text: '{"topic":"cooking"}', usage },
-      { customId: 'q1', type: 'errored' },
+      {
+        customId: 'q1',
+        type: 'errored',
+        error: 'invalid_request_error: bad effort',
+      },
     ];
+    const errors: string[] = [];
+    const spy = vi
+      .spyOn(console, 'error')
+      .mockImplementation((line: string) => void errors.push(line));
     await collectPending({ store, batch, notifier, now: MONDAY });
+    spy.mockRestore();
     const report = (await store.get('2026-W48'))?.report;
-    expect(report?.totals).toMatchObject({ classified: 0, unclassified: 2 });
+    expect(report?.totals).toMatchObject({
+      classified: 0,
+      unclassified: 2,
+      errored: 1,
+    });
     expect(report?.incomplete).toBe(false);
-    expect(notifier.sent).toHaveLength(1);
+    expect(notifier.summaries[0]).toContain('1 peticiones del batch fallaron');
+    expect(errors.join()).toContain('bad effort');
   });
 
   it('retries the notification on the next run when Telegram fails', async () => {
     const { store, batch, notifier } = await submitted();
-    notifier.fail = true;
+    notifier.failSummary = true;
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
     expect(
       await collectPending({ store, batch, notifier, now: MONDAY }),
     ).toEqual([{ week: '2026-W48', action: 'collected_not_notified' }]);
     expect((await store.get('2026-W48'))?.notifiedAt).toBeUndefined();
-    notifier.fail = false;
+    notifier.failSummary = false;
     batch.statusValue = 'in_progress'; // must not be asked again
     expect(
       await collectPending({ store, batch, notifier, now: MONDAY }),
     ).toEqual([{ week: '2026-W48', action: 'notified' }]);
+  });
+
+  it('retries only the attachment when it fails, not the summary', async () => {
+    const { store, batch, notifier } = await submitted();
+    notifier.failAttachment = true;
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    expect(
+      await collectPending({ store, batch, notifier, now: MONDAY }),
+    ).toEqual([{ week: '2026-W48', action: 'collected_not_notified' }]);
+    expect(await store.get('2026-W48')).toMatchObject({
+      summarySentAt: MONDAY.toISOString(),
+      summaryMessageId: 7,
+    });
+    notifier.failAttachment = false;
+    expect(
+      await collectPending({ store, batch, notifier, now: MONDAY }),
+    ).toEqual([{ week: '2026-W48', action: 'notified' }]);
+    expect(notifier.summaries).toHaveLength(1);
+    expect(notifier.attachments).toHaveLength(1);
+    expect(notifier.attachments[0]?.replyTo).toBe(7);
+  });
+
+  it('sends no attachment in summary mode', async () => {
+    const { store, batch } = await submitted();
+    const notifier = new FakeNotifier(false);
+    expect(
+      await collectPending({ store, batch, notifier, now: MONDAY }),
+    ).toEqual([{ week: '2026-W48', action: 'notified' }]);
+    expect(notifier.summaries).toHaveLength(1);
+    expect(notifier.attachments).toHaveLength(0);
   });
 
   it('cancels a batch older than 30 h and reports what there is', async () => {
@@ -224,7 +300,7 @@ describe('collectPending', () => {
     ];
     await collectPending({ store, batch, notifier, now: late });
     expect((await store.get('2026-W48'))?.report?.incomplete).toBe(true);
-    expect(notifier.sent[0]?.summaryHtml).toContain('incompleto');
+    expect(notifier.summaries[0]).toContain('incompleto');
   });
 
   it('notifies an empty week without a batch', async () => {
@@ -257,23 +333,19 @@ function fakeFetch(fail?: string) {
   return { calls, fn };
 }
 
-const notification = {
-  summaryHtml: '<b>Informe</b>',
-  attachment: {
-    fileName: 'report-2026-W48.md',
-    markdown: '# Informe completo',
-  },
+const attachment = {
+  fileName: 'report-2026-W48.md',
+  markdown: '# Informe completo',
 };
 
+const notifier = (mode: 'full' | 'summary', fn: typeof fetch, botToken = 'T') =>
+  new TelegramNotifier({ botToken, chatId: '1', mode, fetch: fn });
+
 describe('TelegramNotifier', () => {
-  it('sends only the summary in summary mode', async () => {
+  it('sends the summary as HTML and returns its message id', async () => {
     const { calls, fn } = fakeFetch();
-    await new TelegramNotifier({
-      botToken: 'T',
-      chatId: '1',
-      mode: 'summary',
-      fetch: fn,
-    }).send(notification);
+    const sent = await notifier('summary', fn).sendSummary('<b>Informe</b>');
+    expect(sent).toEqual({ messageId: 7 });
     expect(calls.map((c) => c.url)).toEqual([
       'https://api.telegram.org/botT/sendMessage',
     ]);
@@ -284,20 +356,21 @@ describe('TelegramNotifier', () => {
     });
   });
 
-  it('also attaches the full report in full mode, replying to the summary', async () => {
+  it('only sends attachments in full mode', () => {
+    const { fn } = fakeFetch();
+    expect(notifier('full', fn).sendsAttachment).toBe(true);
+    expect(notifier('summary', fn).sendsAttachment).toBe(false);
+  });
+
+  it('attaches the full report as a file, replying to the summary', async () => {
     const { calls, fn } = fakeFetch();
-    await new TelegramNotifier({
-      botToken: 'T',
-      chatId: '1',
-      mode: 'full',
-      fetch: fn,
-    }).send(notification);
-    expect(calls.map((c) => c.url.split('/').at(-1))).toEqual([
-      'sendMessage',
-      'sendDocument',
-    ]);
-    const form = calls[1]!.body as FormData;
-    expect(form.get('reply_parameters')).toBe('{"message_id":7}');
+    await notifier('full', fn).sendAttachment(attachment, 7);
+    expect(calls[0]!.url).toBe('https://api.telegram.org/botT/sendDocument');
+    const form = calls[0]!.body as FormData;
+    expect(JSON.parse(form.get('reply_parameters') as string)).toEqual({
+      message_id: 7,
+      allow_sending_without_reply: true,
+    });
     const file = form.get('document') as File;
     expect(file.name).toBe('report-2026-W48.md');
     expect(await file.text()).toBe('# Informe completo');
@@ -305,12 +378,7 @@ describe('TelegramNotifier', () => {
 
   it('fails when the attachment fails, without leaking the token', async () => {
     const { fn } = fakeFetch('sendDocument');
-    const send = new TelegramNotifier({
-      botToken: 'SECRET',
-      chatId: '1',
-      mode: 'full',
-      fetch: fn,
-    }).send(notification);
+    const send = notifier('full', fn, 'SECRET').sendAttachment(attachment);
     await expect(send).rejects.toThrow(/sendDocument failed: 400 Bad Request/);
     await expect(send).rejects.not.toThrow(/SECRET/);
   });

@@ -28,6 +28,13 @@ export type SubmitResult =
       skipped: number;
     };
 
+/** Lambda event: `{"week": "2026-W48"}` on manual runs; anything else (the cron) is none. */
+export function weekFromEvent(event: unknown): string | undefined {
+  if (typeof event !== 'object' || event === null) return undefined;
+  const week = (event as { week?: unknown }).week;
+  return typeof week === 'string' && week ? week : undefined;
+}
+
 export async function submitWeek(deps: SubmitDeps): Promise<SubmitResult> {
   const { store, batch, now } = deps;
   const week = deps.week ? parseWeekKey(deps.week) : previousWeek(now);
@@ -56,11 +63,15 @@ export async function submitWeek(deps: SubmitDeps): Promise<SubmitResult> {
   }
 
   const { id } = await batch.create(plan.requests);
-  const created = await store.create({
-    ...base,
-    status: 'submitted',
-    batchId: id,
-  });
+  let created: boolean;
+  try {
+    created = await store.create({ ...base, status: 'submitted', batchId: id });
+  } catch (error) {
+    // Without a record nobody would collect (or retry) this batch: drop it,
+    // so a manual rerun for the week starts clean.
+    await batch.cancel(id).catch(() => undefined);
+    throw error;
+  }
   if (!created) {
     // Another run won the race: drop this batch rather than pay twice.
     await batch.cancel(id);

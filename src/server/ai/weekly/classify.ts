@@ -42,6 +42,16 @@ export interface ClassifiedQuestion extends Classification {
 /** Most questions classified per week; the rest are counted as unclassified. */
 export const MAX_BATCH_REQUESTS = 500;
 export const CLASSIFY_MAX_TOKENS = 400;
+/**
+ * Model text is capped before it is stored: the weekly record must stay far
+ * below DynamoDB's 400 KB item limit whatever the model (or a visitor
+ * steering it) writes.
+ */
+export const SUMMARY_MAX_CHARS = 160;
+export const MISSING_CONTENT_MAX_CHARS = 200;
+
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
 const CLASSIFIABLE_OUTCOMES: readonly Outcome[] = [
   'answered',
@@ -184,12 +194,12 @@ export function parseClassification(text: string): Classification | null {
   }
   const missing =
     typeof v.missingContent === 'string' && v.missingContent.trim()
-      ? v.missingContent.trim()
+      ? clip(v.missingContent.trim(), MISSING_CONTENT_MAX_CHARS)
       : null;
   return {
     topic: v.topic,
     answered: v.answered,
     missingContent: missing,
-    summary: v.summary.trim(),
+    summary: clip(v.summary.trim(), SUMMARY_MAX_CHARS),
   };
 }

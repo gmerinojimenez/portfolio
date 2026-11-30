@@ -28,6 +28,10 @@ export interface WeeklyRecord {
   skipped: number;
   submittedAt: string;
   report?: WeeklyReport;
+  /** The Telegram summary went out; a retry only sends the attachment. */
+  summarySentAt?: string;
+  summaryMessageId?: number;
+  /** Every part for the mode went out: nothing left to do. */
   notifiedAt?: string;
 }
 
@@ -42,6 +46,7 @@ export interface WeeklyStore {
   /** Newest week first. */
   latest(): Promise<WeeklyRecord | null>;
   saveReport(week: string, report: WeeklyReport): Promise<void>;
+  markSummarySent(week: string, at: string, messageId?: number): Promise<void>;
   markNotified(week: string, at: string): Promise<void>;
 }
 
@@ -164,6 +169,27 @@ export class DynamoWeeklyStore implements WeeklyStore {
     );
   }
 
+  async markSummarySent(
+    week: string,
+    at: string,
+    messageId?: number,
+  ): Promise<void> {
+    await this.client.send(
+      new UpdateCommand({
+        TableName: this.tableName,
+        Key: { pk: WEEKLY_PK, sk: week },
+        UpdateExpression:
+          messageId === undefined
+            ? 'SET summarySentAt = :at'
+            : 'SET summarySentAt = :at, summaryMessageId = :id',
+        ExpressionAttributeValues: {
+          ':at': at,
+          ...(messageId === undefined ? {} : { ':id': messageId }),
+        },
+      }),
+    );
+  }
+
   async markNotified(week: string, at: string): Promise<void> {
     await this.client.send(
       new UpdateCommand({
@@ -204,6 +230,16 @@ export class MemoryWeeklyStore implements WeeklyStore {
   async saveReport(week: string, report: WeeklyReport): Promise<void> {
     const record = this.records.get(week);
     if (record) Object.assign(record, { status: 'collected', report });
+  }
+  async markSummarySent(
+    week: string,
+    at: string,
+    messageId?: number,
+  ): Promise<void> {
+    const record = this.records.get(week);
+    if (!record) return;
+    record.summarySentAt = at;
+    if (messageId !== undefined) record.summaryMessageId = messageId;
   }
   async markNotified(week: string, at: string): Promise<void> {
     const record = this.records.get(week);

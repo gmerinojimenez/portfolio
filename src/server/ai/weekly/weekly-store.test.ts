@@ -1,4 +1,4 @@
-import { PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { describe, expect, it } from 'vitest';
 import {
   DynamoWeeklyStore,
@@ -86,5 +86,59 @@ describe('DynamoWeeklyStore', () => {
     const pending = await new DynamoWeeklyStore(client, 'table').listPending();
     expect(pending.map((r) => r.week)).toEqual(['2026-W47', '2026-W48']);
     expect(pending[0]).not.toHaveProperty('pk');
+  });
+
+  it('reads the newest week first', async () => {
+    const client = new FakeClient(() => ({
+      Items: [{ pk: WEEKLY_PK, sk: '2026-W48', ...record }],
+    }));
+    const latest = await new DynamoWeeklyStore(client, 'table').latest();
+    expect(latest?.week).toBe('2026-W48');
+    expect((client.sent[0] as QueryCommand).input).toMatchObject({
+      ScanIndexForward: false,
+      Limit: 1,
+    });
+  });
+
+  it('saves the report with aliased reserved words', async () => {
+    const client = new FakeClient(() => ({}));
+    const report = { week: '2026-W48' } as never;
+    await new DynamoWeeklyStore(client, 'table').saveReport('2026-W48', report);
+    expect((client.sent[0] as UpdateCommand).input).toEqual({
+      TableName: 'table',
+      Key: { pk: WEEKLY_PK, sk: '2026-W48' },
+      UpdateExpression: 'SET #status = :collected, #report = :report',
+      ExpressionAttributeNames: { '#status': 'status', '#report': 'report' },
+      ExpressionAttributeValues: {
+        ':collected': 'collected',
+        ':report': report,
+      },
+    });
+  });
+
+  it('marks the summary as sent, with its message id when there is one', async () => {
+    const client = new FakeClient(() => ({}));
+    const store = new DynamoWeeklyStore(client, 'table');
+    await store.markSummarySent('2026-W48', 'at', 7);
+    await store.markSummarySent('2026-W48', 'at');
+    const [withId, withoutId] = client.sent as UpdateCommand[];
+    expect(withId?.input).toMatchObject({
+      UpdateExpression: 'SET summarySentAt = :at, summaryMessageId = :id',
+      ExpressionAttributeValues: { ':at': 'at', ':id': 7 },
+    });
+    expect(withoutId?.input).toMatchObject({
+      UpdateExpression: 'SET summarySentAt = :at',
+      ExpressionAttributeValues: { ':at': 'at' },
+    });
+  });
+
+  it('marks the week as notified', async () => {
+    const client = new FakeClient(() => ({}));
+    await new DynamoWeeklyStore(client, 'table').markNotified('2026-W48', 'at');
+    expect((client.sent[0] as UpdateCommand).input).toMatchObject({
+      Key: { pk: WEEKLY_PK, sk: '2026-W48' },
+      UpdateExpression: 'SET notifiedAt = :at',
+      ExpressionAttributeValues: { ':at': 'at' },
+    });
   });
 });

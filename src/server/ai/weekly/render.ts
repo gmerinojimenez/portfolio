@@ -26,9 +26,10 @@ function capped<T>(
   items: T[],
   max: number,
   line: (item: T) => string,
+  total = items.length,
 ): string[] {
   const lines = items.slice(0, max).map(line);
-  if (items.length > max) lines.push(`… y ${items.length - max} más`);
+  if (total > max) lines.push(`… y ${total - max} más`);
   return lines;
 }
 
@@ -48,6 +49,9 @@ export function renderTelegramSummary(report: WeeklyReport): string {
       ? [`Filtro: ${escapeHtml(counts(report.byGate))}`]
       : []),
     `Clasificadas: ${t.classified}/${t.classifiable}`,
+    ...(t.errored
+      ? [`⚠️ ${t.errored} peticiones del batch fallaron (ver los logs).`]
+      : []),
     `Coste: visitantes ${usd(report.visitorCostMicroUsd)} · análisis ${usd(report.batchCostMicroUsd)}`,
     ...(report.incomplete
       ? ['⚠️ El batch no terminó: el informe está incompleto.']
@@ -68,13 +72,14 @@ export function renderTelegramSummary(report: WeeklyReport): string {
     );
   }
   if (report.unanswered.length) {
-    lines.push('', `<b>Sin respuesta (${report.unanswered.length})</b>`);
+    lines.push('', `<b>Sin respuesta (${t.unanswered})</b>`);
     lines.push(
       ...capped(
         report.unanswered,
         SUMMARY_LIST_MAX,
         (u) =>
           `• [${escapeHtml(label(u))}] ${escapeHtml(u.summary ?? '(sin resumen)')}`,
+        t.unanswered,
       ),
     );
   }
@@ -131,6 +136,7 @@ export function renderReportMarkdown(
     '',
     `- Preguntas: ${t.questions} (${t.conversations} conversaciones)`,
     `- Clasificadas: ${t.classified} de ${t.classifiable} (${t.unclassified} sin clasificar)`,
+    ...(t.errored ? [`- Peticiones del batch con error: ${t.errored}`] : []),
     `- Idioma: ${counts(report.byLocale)}`,
     `- Modo: ${counts(report.byMode)}`,
     `- Resultado: ${counts(report.byOutcome)}`,
@@ -144,8 +150,11 @@ export function renderReportMarkdown(
     ...table('Análisis de ofertas por empresa', report.companies),
   ];
 
-  out.push(`## Preguntas sin respuesta (${report.unanswered.length})`, '');
+  out.push(`## Preguntas sin respuesta (${t.unanswered})`, '');
   if (!report.unanswered.length) out.push('Ninguna.', '');
+  if (t.unanswered > report.unanswered.length) {
+    out.push(`Se muestran las ${report.unanswered.length} más recientes.`, '');
+  }
   for (const u of report.unanswered) {
     const entry = entriesById.get(u.requestId);
     out.push(

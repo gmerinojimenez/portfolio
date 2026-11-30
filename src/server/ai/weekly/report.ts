@@ -40,6 +40,10 @@ export interface WeeklyReport {
     classified: number;
     /** Classifiable but without a valid classification (cap, error, schema). */
     unclassified: number;
+    /** Batch requests the API answered with an error. */
+    errored: number;
+    /** All unanswered questions; `unanswered` keeps at most UNANSWERED_MAX. */
+    unanswered: number;
   };
   byLocale: Count[];
   byMode: Count[];
@@ -54,8 +58,9 @@ export interface WeeklyReport {
   topSources: Count[];
   /** Job offer analyses per `?company=` (S11). */
   companies: Count[];
+  /** The most recent unanswered questions, at most UNANSWERED_MAX. */
   unanswered: UnansweredQuestion[];
-  /** Distinct `missingContent` sentences, most frequent first. */
+  /** Distinct `missingContent` sentences, most frequent first (capped). */
   missingContent: Count[];
 }
 
@@ -65,10 +70,19 @@ export interface ReportInput {
   classified: ClassifiedQuestion[];
   batchCostMicroUsd: number;
   incomplete: boolean;
+  /** Batch requests that came back errored. */
+  errored?: number;
   now: Date;
 }
 
 const TOP_SOURCES = 10;
+/**
+ * Caps on what the stored report keeps, so the weekly record stays well below
+ * DynamoDB's 400 KB item limit (with the per-field caps of classify.ts, about
+ * 100 KB at most). The totals still count everything.
+ */
+export const UNANSWERED_MAX = 200;
+export const MISSING_CONTENT_MAX = 100;
 
 function tally<K extends string>(keys: Iterable<K>): Count<K>[] {
   const counts = new Map<K, number>();
@@ -137,6 +151,8 @@ export function buildReport(input: ReportInput): WeeklyReport {
       classifiable: classifiable.length,
       classified: classified.length,
       unclassified: classifiable.length - classified.length,
+      errored: input.errored ?? 0,
+      unanswered: unanswered.length,
     },
     byLocale: tally(entries.map((e) => e.locale)),
     byMode: tally(entries.map((e) => e.mode ?? 'chat')),
@@ -154,9 +170,9 @@ export function buildReport(input: ReportInput): WeeklyReport {
         e.mode === 'offer' && e.company ? [e.company] : [],
       ),
     ),
-    unanswered,
+    unanswered: unanswered.slice(-UNANSWERED_MAX),
     missingContent: tallyMissing(
       unanswered.flatMap((u) => (u.missingContent ? [u.missingContent] : [])),
-    ),
+    ).slice(0, MISSING_CONTENT_MAX),
   };
 }

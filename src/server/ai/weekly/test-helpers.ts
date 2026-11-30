@@ -2,7 +2,7 @@
 import type { QuestionLogEntry } from '../store';
 import type { BatchClient, BatchItemResult, BatchStatus } from './batch-client';
 import type { BatchRequest, Classification } from './classify';
-import type { Notifier, WeeklyNotification } from './telegram';
+import type { Notifier, ReportAttachment } from './telegram';
 
 let counter = 0;
 
@@ -63,11 +63,20 @@ export class FakeBatchClient implements BatchClient {
 }
 
 export class FakeNotifier implements Notifier {
-  sent: WeeklyNotification[] = [];
-  fail = false;
-  async send(notification: WeeklyNotification) {
-    if (this.fail) throw new Error('telegram down');
-    this.sent.push(notification);
+  summaries: string[] = [];
+  attachments: { attachment: ReportAttachment; replyTo?: number }[] = [];
+  failSummary = false;
+  failAttachment = false;
+  constructor(public sendsAttachment = true) {}
+
+  async sendSummary(html: string) {
+    if (this.failSummary) throw new Error('telegram down');
+    this.summaries.push(html);
+    return { messageId: 7 };
+  }
+  async sendAttachment(attachment: ReportAttachment, replyTo?: number) {
+    if (this.failAttachment) throw new Error('telegram down');
+    this.attachments.push({ attachment, replyTo });
   }
 }
 

@@ -65,9 +65,14 @@ async function collectBatch(
   const classified: ClassifiedQuestion[] = [];
   const usage = emptyUsage();
   let incomplete = false;
+  const errors: string[] = [];
   for (const item of await batch.results(batchId)) {
+    if (item.type === 'errored') {
+      errors.push(item.error);
+      continue;
+    }
     if (item.type !== 'succeeded') {
-      if (item.type !== 'errored') incomplete = true;
+      incomplete = true;
       continue;
     }
     addUsage(usage, item.usage);
@@ -79,18 +84,58 @@ async function collectBatch(
     }
   }
 
+  if (errors.length) {
+    // A rejected request shape errors every item: make that visible.
+    console.error(
+      JSON.stringify({
+        week: record.week,
+        batchId,
+        errored: errors.length,
+        firstError: errors[0],
+      }),
+    );
+  }
+
   const report = buildReport({
     week: record.week,
     entries,
     classified,
     batchCostMicroUsd: batchCostMicroUsd(usage),
     incomplete,
+    errored: errors.length,
     now,
   });
   await store.saveReport(record.week, report);
   record.report = report;
   record.status = 'collected';
   return 'collected';
+}
+
+/**
+ * Sends what is still missing: the summary once, then (in `full` mode) the
+ * attachment, so a failed attachment does not repeat the summary.
+ */
+async function notify(
+  deps: CollectDeps,
+  record: WeeklyRecord,
+  entries: QuestionLogEntry[],
+): Promise<void> {
+  const { notifier, store, now } = deps;
+  const report = record.report!;
+  let messageId = record.summaryMessageId;
+  if (!record.summarySentAt) {
+    ({ messageId } = await notifier.sendSummary(renderTelegramSummary(report)));
+    await store.markSummarySent(record.week, now.toISOString(), messageId);
+  }
+  if (!notifier.sendsAttachment) return;
+  const markdown = renderReportMarkdown(
+    report,
+    new Map(entries.map((e) => [e.requestId, e])),
+  );
+  await notifier.sendAttachment(
+    { fileName: reportFileName(record.week), markdown },
+    messageId,
+  );
 }
 
 async function collectWeek(
@@ -105,15 +150,8 @@ async function collectWeek(
   }
   if (!record.report) return 'waiting';
 
-  const markdown = renderReportMarkdown(
-    record.report,
-    new Map(entries.map((e) => [e.requestId, e])),
-  );
   try {
-    await deps.notifier.send({
-      summaryHtml: renderTelegramSummary(record.report),
-      attachment: { fileName: reportFileName(record.week), markdown },
-    });
+    await notify(deps, record, entries);
   } catch (error) {
     console.error(
       JSON.stringify({

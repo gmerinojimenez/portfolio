@@ -10,7 +10,8 @@ export type BatchStatus = 'in_progress' | 'canceling' | 'ended';
 
 export type BatchItemResult =
   | { customId: string; type: 'succeeded'; text: string; usage: TokenUsage }
-  | { customId: string; type: 'errored' | 'canceled' | 'expired' };
+  | { customId: string; type: 'errored'; error: string }
+  | { customId: string; type: 'canceled' | 'expired' };
 
 export interface BatchClient {
   create(requests: BatchRequest[]): Promise<{ id: string }>;
@@ -19,26 +20,40 @@ export interface BatchClient {
   cancel(id: string): Promise<void>;
 }
 
-export class AnthropicBatchClient implements BatchClient {
-  private readonly client: Anthropic;
+type Batches = Pick<
+  Anthropic['messages']['batches'],
+  'create' | 'retrieve' | 'results' | 'cancel'
+>;
 
-  constructor(apiKey: string) {
-    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 60_000 });
+export class AnthropicBatchClient implements BatchClient {
+  private readonly batches: Batches;
+
+  /** `batches` is for tests; by default it is the SDK's. */
+  constructor(apiKey: string, batches?: Batches) {
+    this.batches =
+      batches ??
+      new Anthropic({ apiKey, maxRetries: 2, timeout: 60_000 }).messages
+        .batches;
   }
 
   async create(requests: BatchRequest[]): Promise<{ id: string }> {
-    const batch = await this.client.messages.batches.create({ requests });
+    const batch = await this.batches.create({ requests });
     return { id: batch.id };
   }
 
   async status(id: string): Promise<BatchStatus> {
-    return (await this.client.messages.batches.retrieve(id)).processing_status;
+    return (await this.batches.retrieve(id)).processing_status;
   }
 
   async results(id: string): Promise<BatchItemResult[]> {
     const items: BatchItemResult[] = [];
-    for await (const item of await this.client.messages.batches.results(id)) {
+    for await (const item of await this.batches.results(id)) {
       const { custom_id: customId, result } = item;
+      if (result.type === 'errored') {
+        const { type, message } = result.error.error;
+        items.push({ customId, type: 'errored', error: `${type}: ${message}` });
+        continue;
+      }
       if (result.type !== 'succeeded') {
         items.push({ customId, type: result.type });
         continue;
@@ -64,6 +79,6 @@ export class AnthropicBatchClient implements BatchClient {
   }
 
   async cancel(id: string): Promise<void> {
-    await this.client.messages.batches.cancel(id);
+    await this.batches.cancel(id);
   }
 }

@@ -14,7 +14,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { required, secret } from '../env';
 import { AnthropicBatchClient } from './batch-client';
 import { collectPending } from './collect';
-import { submitWeek } from './submit';
+import { submitWeek, weekFromEvent } from './submit';
 import {
   TELEGRAM_MODES,
   TelegramNotifier,
@@ -41,10 +41,7 @@ function telegramMode(): TelegramMode {
 }
 
 export async function submitHandler(event: unknown): Promise<unknown> {
-  const week =
-    typeof event === 'object' && event !== null && 'week' in event
-      ? String((event as { week: unknown }).week)
-      : undefined;
+  const week = weekFromEvent(event);
   const result = await submitWeek({
     store: createStore(),
     batch: new AnthropicBatchClient(secret('AnthropicApiKey')),

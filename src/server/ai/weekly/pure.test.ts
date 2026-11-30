@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CLASSIFICATION_SCHEMA,
   MAX_BATCH_REQUESTS,
+  MISSING_CONTENT_MAX_CHARS,
+  SUMMARY_MAX_CHARS,
   isClassifiable,
   parseClassification,
   planBatch,
@@ -12,7 +14,7 @@ import {
   renderTelegramSummary,
   TELEGRAM_MAX_CHARS,
 } from './render';
-import { buildReport } from './report';
+import { buildReport, MISSING_CONTENT_MAX, UNANSWERED_MAX } from './report';
 import { classification, entry } from './test-helpers';
 import { isoWeekKey, parseWeekKey, previousWeek } from './week';
 
@@ -116,6 +118,20 @@ describe('classification', () => {
       parseClassification(JSON.stringify({ ...good, missingContent: 3 })),
     ).toBeNull();
   });
+
+  it('caps the text it keeps from the model', () => {
+    const long = parseClassification(
+      JSON.stringify(
+        classification({
+          summary: 'a'.repeat(5000),
+          missingContent: 'b'.repeat(5000),
+        }),
+      ),
+    );
+    expect(long?.summary).toHaveLength(SUMMARY_MAX_CHARS);
+    expect(long?.summary.endsWith('…')).toBe(true);
+    expect(long?.missingContent).toHaveLength(MISSING_CONTENT_MAX_CHARS);
+  });
 });
 
 function sampleReport() {
@@ -187,6 +203,8 @@ describe('buildReport', () => {
       classifiable: 4,
       classified: 3,
       unclassified: 1,
+      errored: 0,
+      unanswered: 3,
     });
     expect(report.byLocale).toEqual([
       { key: 'es', count: 6 },
@@ -257,10 +275,20 @@ describe('rendering', () => {
       incomplete: true,
       now: new Date(),
     });
+    // The stored report keeps capped lists and capped text, so the weekly
+    // record stays far below DynamoDB's 400 KB item limit.
+    expect(report.totals.unanswered).toBe(400);
+    expect(report.unanswered).toHaveLength(UNANSWERED_MAX);
+    expect(report.unanswered.at(-1)?.requestId).toBe(entries.at(-1)?.requestId);
+    expect(report.missingContent).toHaveLength(MISSING_CONTENT_MAX);
+    expect(JSON.stringify(report).length).toBeLessThan(200_000);
     const html = renderTelegramSummary(report);
     expect(html.length).toBeLessThanOrEqual(TELEGRAM_MAX_CHARS);
-    expect(html).toContain('… y 390 más');
+    expect(html).toContain('… y 90 más');
     expect(html).toContain('incompleto');
+    const md = renderReportMarkdown(report, new Map());
+    expect(md).toContain('## Preguntas sin respuesta (400)');
+    expect(md).toContain('Se muestran las 200 más recientes.');
   });
 
   it('joins literal questions into the full Markdown report', () => {

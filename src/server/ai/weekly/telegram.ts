@@ -7,14 +7,20 @@
 export const TELEGRAM_MODES = ['full', 'summary'] as const;
 export type TelegramMode = (typeof TELEGRAM_MODES)[number];
 
-export interface WeeklyNotification {
-  summaryHtml: string;
-  /** Only sent in `full` mode. */
-  attachment: { fileName: string; markdown: string };
+export interface ReportAttachment {
+  fileName: string;
+  markdown: string;
 }
 
+/**
+ * The two parts are sent separately, so collect.ts can record the summary
+ * as sent and retry only the attachment if that fails.
+ */
 export interface Notifier {
-  send(notification: WeeklyNotification): Promise<void>;
+  /** True in `full` mode: the full report goes as an attachment too. */
+  readonly sendsAttachment: boolean;
+  sendSummary(html: string): Promise<{ messageId?: number }>;
+  sendAttachment(attachment: ReportAttachment, replyTo?: number): Promise<void>;
 }
 
 export interface TelegramOptions {
@@ -36,34 +42,45 @@ export class TelegramNotifier implements Notifier {
     this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
-  /** Throws unless every part for the mode was sent. */
-  async send(notification: WeeklyNotification): Promise<void> {
+  get sendsAttachment(): boolean {
+    return this.options.mode === 'full';
+  }
+
+  async sendSummary(html: string): Promise<{ messageId?: number }> {
     const sent = (await this.call('sendMessage', {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         chat_id: this.options.chatId,
-        text: notification.summaryHtml,
+        text: html,
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
       }),
-    })) as { message_id?: number };
+    })) as { message_id?: unknown };
+    return typeof sent.message_id === 'number'
+      ? { messageId: sent.message_id }
+      : {};
+  }
 
-    if (this.options.mode !== 'full') return;
-
+  async sendAttachment(
+    attachment: ReportAttachment,
+    replyTo?: number,
+  ): Promise<void> {
     const form = new FormData();
     form.set('chat_id', this.options.chatId);
-    if (typeof sent.message_id === 'number') {
+    if (replyTo !== undefined) {
       form.set(
         'reply_parameters',
-        JSON.stringify({ message_id: sent.message_id }),
+        // The summary may be gone by a retry: send the file anyway.
+        JSON.stringify({
+          message_id: replyTo,
+          allow_sending_without_reply: true,
+        }),
       );
     }
     form.set(
       'document',
-      new Blob([notification.attachment.markdown], {
-        type: 'text/markdown',
-      }),
-      notification.attachment.fileName,
+      new Blob([attachment.markdown], { type: 'text/markdown' }),
+      attachment.fileName,
     );
     await this.call('sendDocument', { body: form });
   }
