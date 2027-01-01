@@ -3,6 +3,7 @@ import { resolveConfig, POSTHOG_EU_HOST } from './config';
 import { lengthBucket, toCapture } from './events';
 import { classifyLink } from './links';
 import { isOptedOut } from './privacy';
+import { captureFrom, DIRECT, sanitizeFrom } from './from';
 import { captureRef, sanitizeRef } from './ref';
 
 describe('sanitizeRef', () => {
@@ -55,6 +56,76 @@ describe('captureRef', () => {
   it('does nothing when there is no ref', () => {
     expect(captureRef('https://x.dev/es/?a=1')).toEqual({
       ref: undefined,
+      cleanUrl: undefined,
+    });
+  });
+});
+
+describe('sanitizeFrom', () => {
+  it('turns a host into a referrer and a domain', () => {
+    expect(sanitizeFrom('www.linkedin.com')).toEqual({
+      referrer: 'https://www.linkedin.com/',
+      domain: 'www.linkedin.com',
+    });
+  });
+
+  it('lowercases and trims', () => {
+    expect(sanitizeFrom(' Google.ES ')?.domain).toBe('google.es');
+  });
+
+  it('reads an empty value as a direct visit', () => {
+    expect(sanitizeFrom('')).toEqual({ referrer: DIRECT, domain: DIRECT });
+  });
+
+  it('rejects anything that is not a plain hostname', () => {
+    expect(sanitizeFrom('localhost')).toBeUndefined();
+    expect(sanitizeFrom('https://evil.com')).toBeUndefined();
+    expect(sanitizeFrom('evil.com/path')).toBeUndefined();
+    expect(sanitizeFrom('a b.com')).toBeUndefined();
+    expect(sanitizeFrom('-bad.com')).toBeUndefined();
+    expect(sanitizeFrom('bad-.com')).toBeUndefined();
+    expect(sanitizeFrom('evil.com:8080')).toBeUndefined();
+    expect(sanitizeFrom('<script>.com')).toBeUndefined();
+    expect(sanitizeFrom(`${'a'.repeat(64)}.com`)).toBeUndefined();
+    expect(sanitizeFrom(null)).toBeUndefined();
+  });
+
+  it('rejects hosts longer than 253 characters', () => {
+    const label = 'a'.repeat(63);
+    const host = [label, label, label, 'a'.repeat(61)].join('.');
+    expect(host).toHaveLength(253);
+    expect(sanitizeFrom(host)?.domain).toBe(host);
+    expect(sanitizeFrom(`a${host}`)).toBeUndefined();
+  });
+});
+
+describe('captureFrom', () => {
+  it('reads the origin and removes it from the URL', () => {
+    expect(captureFrom('https://x.dev/en/?from=t.co')).toEqual({
+      entry: { referrer: 'https://t.co/', domain: 't.co' },
+      cleanUrl: '/en/',
+    });
+  });
+
+  it('keeps other params, including ref, and the hash', () => {
+    expect(
+      captureFrom('https://x.dev/es/?ref=acme&from=&company=Acme#top'),
+    ).toEqual({
+      entry: { referrer: DIRECT, domain: DIRECT },
+      cleanUrl: '/es/?ref=acme&company=Acme#top',
+    });
+  });
+
+  it('strips an invalid origin too, without keeping it', () => {
+    expect(captureFrom('https://x.dev/es/?from=%3Cbad%3E')).toEqual({
+      entry: undefined,
+      cleanUrl: '/es/',
+    });
+  });
+
+  it('does nothing when there is no origin', () => {
+    expect(captureFrom('https://x.dev/es/?a=1')).toEqual({
+      entry: undefined,
       cleanUrl: undefined,
     });
   });
@@ -137,6 +208,19 @@ describe('toCapture', () => {
     expect(
       toCapture({ type: 'pageview' }, { locale: 'en' }).properties,
     ).toEqual({ locale: 'en' });
+  });
+
+  it('overrides the referrer on every event when the visit came through /', () => {
+    const entry = { referrer: 'https://t.co/', domain: 't.co' };
+    const withEntry = { locale: 'en', entry };
+    expect(toCapture({ type: 'pageview' }, withEntry).properties).toEqual({
+      locale: 'en',
+      $referrer: 'https://t.co/',
+      $referring_domain: 't.co',
+    });
+    expect(
+      toCapture({ type: 'command', command: 'ls' }, withEntry).properties,
+    ).toMatchObject({ $referrer: 'https://t.co/', $referring_domain: 't.co' });
   });
 
   it('maps boot outcomes to two events', () => {

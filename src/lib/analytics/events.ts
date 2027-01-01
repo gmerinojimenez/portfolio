@@ -1,4 +1,5 @@
 import type { ConsoleEvent } from '../../components/console/core/events';
+import type { EntryReferrer } from './from';
 import type { LinkKind } from './links';
 
 /**
@@ -19,6 +20,8 @@ export interface Session {
   readonly company?: string | undefined;
   /** Validated `?track=` (S16): `ai` or `android`. */
   readonly track?: string | undefined;
+  /** Where the visit came from, carried across the `/` redirect (S19). */
+  readonly entry?: EntryReferrer | undefined;
 }
 
 export interface Capture {
@@ -48,6 +51,12 @@ export function toCapture(event: AnalyticsEvent, session: Session): Capture {
   if (session.ref) base['ref'] = session.ref;
   if (session.company) base['company'] = session.company;
   if (session.track) base['track'] = session.track;
+  // Event properties win over the ones posthog-js derives from
+  // `document.referrer`, which after the `/` redirect is our own site.
+  if (session.entry) {
+    base['$referrer'] = session.entry.referrer;
+    base['$referring_domain'] = session.entry.domain;
+  }
   const withBase = (
     name: string,
     extra: Record<string, string | number | boolean> = {},
