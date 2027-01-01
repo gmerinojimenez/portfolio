@@ -294,6 +294,13 @@
   color: var(--color-title);
 }
 
+/* Scale screenshots down to the card instead of overflowing it. */
+.k-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 .k-body pre {
   overflow-x: auto;
   padding: 10px;
