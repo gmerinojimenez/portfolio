@@ -8,6 +8,12 @@
  * support, else Spanish. `location.replace` doesn't leave `/` in history, so
  * Back doesn't bounce. Query string and hash are kept (`?ref=` for S08).
  * Without JavaScript, a meta refresh goes to `/es/`, with visible links too.
+ *
+ * A JavaScript redirect makes `/` the referrer of the page it lands on, so
+ * analytics would see every visit as internal. The script passes the real
+ * origin along as `?from=<host>` (`?from=` when there's no referrer, a
+ * direct visit), and `src/lib/analytics/from.ts` validates it and strips it
+ * from the address bar (S19). A referrer from our own site adds nothing.
  */
 const site = Astro.site ?? new URL('http://localhost:4321');
 ---
@@ -41,7 +47,18 @@ const site = Astro.site ?? new URL('http://localhost:4321');
               .map((tag) => String(tag).slice(0, 2).toLowerCase())
               .find((base) => supported.includes(base)) ?? 'es';
         }
-        location.replace(`/${lang}/${location.search}${location.hash}`);
+        let from = '';
+        try {
+          if (document.referrer) from = new URL(document.referrer).hostname;
+        } catch {
+          // Unparseable referrer: report the visit as direct.
+        }
+        const query = new URLSearchParams(location.search);
+        if (from !== location.hostname) query.set('from', from);
+        const search = query.toString();
+        location.replace(
+          `/${lang}/${search ? `?${search}` : ''}${location.hash}`,
+        );
       })();
     </script>
     <noscript>

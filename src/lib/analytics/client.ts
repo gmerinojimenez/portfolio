@@ -15,6 +15,7 @@ import {
 import { isLocale } from '../locales';
 import { resolveConfig } from './config';
 import { toCapture, type AnalyticsEvent, type Session } from './events';
+import { captureFrom } from './from';
 import { classifyLink } from './links';
 import { isOptedOut, readPrivacySignals } from './privacy';
 import { captureRef } from './ref';
@@ -22,9 +23,17 @@ import { companyProperty, readCompany } from '../company';
 import { readTrack } from '../track';
 
 function start(): void {
-  // Always strip `?ref=` from the address bar (it's read only once), even
-  // when analytics is off, so the visitor doesn't re-share a tagged link.
-  const { ref, cleanUrl } = captureRef(location.href);
+  // Always strip `?ref=` and `?from=` from the address bar (they're read
+  // only once), even when analytics is off, so the visitor doesn't re-share
+  // a tagged link.
+  const refCapture = captureRef(location.href);
+  const afterRef =
+    refCapture.cleanUrl === undefined
+      ? location.href
+      : new URL(refCapture.cleanUrl, location.href).href;
+  const { entry, cleanUrl: fromCleanUrl } = captureFrom(afterRef);
+  const ref = refCapture.ref;
+  const cleanUrl = fromCleanUrl ?? refCapture.cleanUrl;
   if (cleanUrl !== undefined) history.replaceState(history.state, '', cleanUrl);
 
   const config = resolveConfig(import.meta.env);
@@ -41,6 +50,8 @@ function start(): void {
     ...(company ? { company: companyProperty(company) } : {}),
     // `?track=` (S16) stays in the URL too.
     ...(profileTrack ? { track: profileTrack } : {}),
+    // `?from=` (S19): the real referrer, lost in the `/` redirect.
+    ...(entry ? { entry } : {}),
   };
 
   // The library loads as a separate chunk, after the page is usable.

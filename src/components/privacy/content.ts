@@ -1,9 +1,12 @@
 import type { Locale } from '../../lib/locales';
+import { profiles } from '../console/profile';
+
+const email = profiles.es.contact.email;
 
 /**
- * Text of the privacy page in both languages. `TODO` marks personal data
- * (name, contact) that is filled in at publication time and never lives in
- * the repository. The retention period must match what S09 implements.
+ * Text of the privacy page in both languages. The contact email comes from
+ * the site profile, so it matches the `contacto` command. The retention
+ * period must match what S09 implements.
  */
 export interface PrivacySection {
   readonly heading: string;
@@ -46,6 +49,7 @@ const es: PrivacyContent = {
       ],
       items: [
         'visita a una página, con el idioma;',
+        'desde qué web llegaste (normalmente solo su dominio, como linkedin.com), si tu navegador lo indica;',
         'si la animación de inicio terminó o se saltó;',
         'qué comando de la consola se ejecutó (solo su nombre);',
         'que escribiste algo que no era un comando (solo una franja de longitud, no el texto);',
@@ -94,7 +98,7 @@ const es: PrivacyContent = {
     {
       heading: 'Tus derechos',
       paragraphs: [
-        'Puedes pedir acceso, rectificación, supresión, limitación u oposición al tratamiento, y reclamar ante la Agencia Española de Protección de Datos (aepd.es). Escribe a TODO (email). Como las estadísticas son anónimas y no te identifican, no puedo localizar tus datos en ellas; para las preguntas a la IA, indica la fecha aproximada y el contenido de la pregunta.',
+        `Puedes pedir acceso, rectificación, supresión, limitación u oposición al tratamiento, y reclamar ante la Agencia Española de Protección de Datos (aepd.es). Escribe a ${email}. Como las estadísticas son anónimas y no te identifican, no puedo localizar tus datos en ellas; para las preguntas a la IA, indica la fecha aproximada y el contenido de la pregunta.`,
       ],
     },
   ],
@@ -127,6 +131,7 @@ const en: PrivacyContent = {
       ],
       items: [
         'a page visit, with its language;',
+        'which site you came from (usually just its domain, such as linkedin.com), if your browser says so;',
         'whether the intro animation finished or was skipped;',
         'which console command ran (its name only);',
         'that you typed something that was not a command (only a length range, not the text);',
@@ -175,7 +180,7 @@ const en: PrivacyContent = {
     {
       heading: 'Your rights',
       paragraphs: [
-        'You can request access, rectification, erasure, restriction or objection, and lodge a complaint with your data protection authority (in Spain, aepd.es). Write to TODO (email). Because the statistics are anonymous and do not identify you, I cannot find your data in them; for AI questions, include the approximate date and the content of the question.',
+        `You can request access, rectification, erasure, restriction or objection, and lodge a complaint with your data protection authority (in Spain, aepd.es). Write to ${email}. Because the statistics are anonymous and do not identify you, I cannot find your data in them; for AI questions, include the approximate date and the content of the question.`,
       ],
     },
   ],
