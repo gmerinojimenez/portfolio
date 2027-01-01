@@ -108,6 +108,13 @@ export const JEV_INPUT_PRICE = 0.042;
 export const jevCostMicroUsd = (inputTokens: number): number =>
   Math.ceil(Number((inputTokens * JEV_INPUT_PRICE).toFixed(6)));
 
+/** Message Batches API: every token costs half (weekly analysis, S12). */
+export const BATCH_DISCOUNT = 0.5;
+
+/** Real cost of a batch from its summed `usage`, rounded up. */
+export const batchCostMicroUsd = (usage: TokenUsage): number =>
+  Math.ceil(costMicroUsd(usage) * BATCH_DISCOUNT);
+
 export const microUsdToUsd = (micro: number): number => micro / 1_000_000;
 export const usdToMicroUsd = (usd: number): number =>
   Math.round(usd * 1_000_000);

@@ -16,6 +16,13 @@
  *   PORTFOLIO_AI_TRACING           "true" traces the graph in LangSmith (EU).
  *                                  Needs langgraph and the LangSmithApiKey
  *                                  secret.
+ *   PORTFOLIO_AI_WEEKLY            "true" schedules the weekly analysis of
+ *                                  questions (S12). Needs PORTFOLIO_AI_ENABLED
+ *                                  and the Telegram secrets.
+ *   PORTFOLIO_AI_WEEKLY_TELEGRAM   summary (default) or full: full also sends
+ *                                  the whole report, with the visitors'
+ *                                  literal questions, as a file. Internal
+ *                                  testing only.
  */
 import type { PortfolioConfig } from './config';
 
@@ -27,6 +34,10 @@ const SCOPE_GATE_MODES: readonly ScopeGateMode[] = ['off', 'shadow', 'enforce'];
 export type Orchestrator = 'direct' | 'langgraph';
 const ORCHESTRATORS: readonly Orchestrator[] = ['direct', 'langgraph'];
 
+/** Same values as TelegramMode in src/server/ai/weekly/telegram.ts. */
+export type WeeklyTelegram = 'full' | 'summary';
+const WEEKLY_TELEGRAM_MODES: readonly WeeklyTelegram[] = ['full', 'summary'];
+
 export interface AiConfig {
   enabled: boolean;
   allowedOrigins: string[];
@@ -34,6 +45,8 @@ export interface AiConfig {
   scopeGate: ScopeGateMode;
   orchestrator: Orchestrator;
   tracing: boolean;
+  weekly: boolean;
+  weeklyTelegram: WeeklyTelegram;
 }
 
 export const DEFAULT_AI_DAILY_LIMIT_USD = 0.5;
@@ -106,13 +119,35 @@ export function resolveAiConfig(env: Env, config: PortfolioConfig): AiConfig {
     );
   }
 
+  const enabled = env.PORTFOLIO_AI_ENABLED?.trim() === 'true';
+  const rawWeekly = env.PORTFOLIO_AI_WEEKLY?.trim() || 'false';
+  if (rawWeekly !== 'true' && rawWeekly !== 'false') {
+    throw new Error(
+      `PORTFOLIO_AI_WEEKLY must be true or false: "${rawWeekly}"`,
+    );
+  }
+  const weekly = rawWeekly === 'true';
+  if (weekly && !enabled) {
+    throw new Error(
+      'PORTFOLIO_AI_WEEKLY=true needs PORTFOLIO_AI_ENABLED=true: it reads the AI question log.',
+    );
+  }
+  const rawTelegram = env.PORTFOLIO_AI_WEEKLY_TELEGRAM?.trim() || 'summary';
+  if (!WEEKLY_TELEGRAM_MODES.includes(rawTelegram as WeeklyTelegram)) {
+    throw new Error(
+      `PORTFOLIO_AI_WEEKLY_TELEGRAM must be one of ${WEEKLY_TELEGRAM_MODES.join(', ')}: "${rawTelegram}"`,
+    );
+  }
+
   return {
-    enabled: env.PORTFOLIO_AI_ENABLED?.trim() === 'true',
+    enabled,
     allowedOrigins: [...origins],
     dailyLimitUsd,
     scopeGate: rawGate as ScopeGateMode,
     orchestrator: rawOrchestrator as Orchestrator,
     tracing,
+    weekly,
+    weeklyTelegram: rawTelegram as WeeklyTelegram,
   };
 }
 

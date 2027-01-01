@@ -85,5 +85,6 @@ export function createAi(config: AiConfig, contextDir: string) {
     },
   });
 
-  return { url: fn.url };
+  // The weekly analysis (S12) reuses the table and the Anthropic key.
+  return { url: fn.url, table, anthropicApiKey };
 }

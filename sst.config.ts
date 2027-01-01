@@ -57,6 +57,11 @@ export default $config({
     writeAiContext('src/content', DEFAULT_CONTEXT_DIR);
     const { createAi } = await import('./infra/ai');
     const ai = createAi(aiConfig, DEFAULT_CONTEXT_DIR);
+    if (aiConfig.weekly) {
+      // Weekly analysis of the question log (S12).
+      const { createWeekly } = await import('./infra/ai-weekly');
+      createWeekly(aiConfig, ai);
+    }
 
     // The site is built after the Lambda exists, so its URL goes straight into
     // the build (S10 reads PUBLIC_AI_URL). The Turnstile site key is public and

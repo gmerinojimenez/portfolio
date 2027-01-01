@@ -18,7 +18,6 @@ import { join } from 'node:path';
 import type { LambdaFunctionURLEvent } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { Resource } from 'sst';
 import { wrapAnthropic } from 'langsmith/wrappers/anthropic';
 import { AnthropicProvider } from './anthropic-provider';
 import { LangGraphOrchestrator } from './chat-graph';
@@ -32,6 +31,7 @@ import {
 } from './handler';
 import { hashIp } from './ip-hash';
 import { JevScopeGate, createJevClient } from './jev-scope-gate';
+import { required, secret } from './env';
 import { NDJSON, errorEvent, line } from './messages';
 import { usdToMicroUsd } from './pricing';
 import { OFFER_RATE_LIMITS, RateLimiter } from './rate-limit';
@@ -41,20 +41,6 @@ import { DynamoStore } from './store-dynamo';
 import { createTurnstileVerifier } from './turnstile';
 
 export const DEFAULT_DAILY_LIMIT_USD = 0.5;
-
-function secret(name: string): string {
-  const linked = (Resource as unknown as Record<string, { value?: string }>)[
-    name
-  ];
-  if (!linked?.value) throw new Error(`Secret ${name} is not linked or empty`);
-  return linked.value;
-}
-
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing environment variable ${name}`);
-  return value;
-}
 
 export function parseOrigins(raw: string | undefined): string[] {
   return (raw ?? '')

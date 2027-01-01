@@ -7,31 +7,21 @@
  *   pnpm ai:questions --days 30   last 30 days (max 90)
  *   pnpm ai:questions --full      full answers
  */
-import { DynamoDBClient, ListTablesCommand } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
   DynamoDBDocumentClient,
   QueryCommand,
   type QueryCommandOutput,
 } from '@aws-sdk/lib-dynamodb';
 import type { QuestionLogEntry } from '../src/server/ai/store';
+import { findAiTable, region } from './lib/ai-table';
 import { formatEntries, logPartitions, parseArgs } from './lib/question-log';
-
-const TABLE_PREFIX = 'portfolio-production-AiTable';
-const region = process.env.PORTFOLIO_AWS_REGION ?? 'eu-north-1';
-
-async function findTable(client: DynamoDBClient): Promise<string> {
-  const { TableNames = [] } = await client.send(new ListTablesCommand({}));
-  const table = TableNames.find((name) => name.startsWith(TABLE_PREFIX));
-  if (!table)
-    throw new Error(`No DynamoDB table starting with ${TABLE_PREFIX}`);
-  return table;
-}
 
 async function main(): Promise<void> {
   const { days, full } = parseArgs(process.argv.slice(2));
   const client = new DynamoDBClient({ region });
   const doc = DynamoDBDocumentClient.from(client);
-  const table = await findTable(client);
+  const table = await findAiTable(client);
 
   const entries: QuestionLogEntry[] = [];
   for (const pk of logPartitions(days, new Date())) {
