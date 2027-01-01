@@ -2,13 +2,15 @@
 type: app
 title: The Climbing Company
 review: reviewed
-sourceHash: 6dc8d62afe822cd5
-summary: Management video game about running a climbing gym chain for Android and iOS, built with Godot and currently in development.
-tags: [godot, gamedev, android, ios]
+summary: 3D climbing gym management game for Android and iOS, built with Godot and developed with AI.
+tags: [godot, gamedev, ai, android, ios]
+sourceHash: aaa0d54116e3684e
 ---
 
-The Climbing Company is a management video game where you run a chain of climbing gyms. It is in development for Android and iOS.
+The Climbing Company is a climbing gym management game, released in December 2026 for Android and iOS. You start by clearing out your uncle's garage and end up running several gyms, each with its own way of climbing.
 
-I use Godot as the cross-platform engine.
+It is a relaxed game that you can't lose. You set the routes hold by hold, cheer on climbers who get stuck and fill the gym however you like. It works offline, with no ads and no accounts, and can be played in Spanish, English and French. The first three gyms are free, and a single purchase unlocks the rest.
 
-![The Climbing Company screenshot in development](/images/items/the-climbing-company.webp)
+I developed it with AI, using Claude Code, with Godot as the cross-platform engine. It started as a 2D game, and I rebuilt it in 3D before launch. The models, sounds and animations are built in code.
+
+![A night-time party in The Climbing Company's garage, with people climbing and at the café](/images/items/the-climbing-company.webp)
